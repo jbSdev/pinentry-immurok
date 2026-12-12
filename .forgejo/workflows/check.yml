@@ -1,0 +1,15 @@
+# Codeberg / Forgejo Actions.
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: codeberg-medium
+    container:
+      image: nixos/nix:latest
+    steps:
+      - run: |
+          git clone "${{ github.server_url }}/${{ github.repository }}" src
+          cd src && git checkout "${{ github.sha }}"
+      - run: |
+          cd src && nix --extra-experimental-features 'nix-command flakes' flake check -L

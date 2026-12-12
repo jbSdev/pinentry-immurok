@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# pinentry-immurok: touch-first pinentry for gpg-agent with the immurok
+# fingerprint key.
+#
+# gpg-agent talks to its pinentry over the Assuan protocol. This program
+# proxies that conversation to a regular pinentry (the fallback) and answers
+# GETPIN itself when the key being unlocked has a secret on the immurok. If the
+# device can't answer (off, out of range, approval cancelled or timed out), or
+# gpg-agent says the passphrase was wrong, the fallback asks as usual.
+#
+# SPDX-License-Identifier: MIT
+
+set -euo pipefail
+
+version=0.1.0
+
+case ${1:-} in
+--version)
+	echo "pinentry-immurok $version"
+	exit 0
+	;;
+--help | -h)
+	cat <<'EOF'
+Usage: pinentry-immurok
+
+A pinentry for gpg-agent. Set it as `pinentry-program` in gpg-agent.conf;
+it is not meant to be run by hand.
+
+Config: ${PINENTRY_IMMUROK_CONFIG:-${XDG_CONFIG_HOME:-~/.config}/pinentry-immurok/config}
+  key <KEYGRIP> <imk-reference>   answer GETPIN for this key from the immurok
+  fallback <path>                 pinentry to use otherwise
+  imk <path>                      imk binary (default: imk from PATH)
+  debug yes                       log decisions (never secrets) to
+                                  ${XDG_STATE_HOME:-~/.local/state}/pinentry-immurok/log
+                                  (or set PINENTRY_IMMUROK_DEBUG=1)
+EOF
+	exit 0
+	;;
+esac
+
+config=${PINENTRY_IMMUROK_CONFIG:-${XDG_CONFIG_HOME:-${HOME-}/.config}/pinentry-immurok/config}
+
+# Keygrip (upper case) -> imk reference. The config is parsed, never sourced.
+declare -A secrets=()
+fallback="" imk=imk debug=${PINENTRY_IMMUROK_DEBUG:-}
+if [[ -r $config ]]; then
+	while read -r directive a b _ || [[ -n ${directive-} ]]; do
+		case $directive in
+		key) [[ -n ${b-} ]] && secrets[${a^^}]=$b ;;
+		fallback) fallback=$a ;;
+		imk) imk=$a ;;
+		debug) debug=$a ;;
+		esac
+	done <"$config"
+fi
+
+log() { :; }
+if [[ $debug == 1 || $debug == yes ]]; then
+	logfile=${XDG_STATE_HOME:-${HOME-}/.local/state}/pinentry-immurok/log
+	mkdir -p "${logfile%/*}" 2>/dev/null || true
+	log() { { printf '%(%F %T)T [%d] %s\n' -1 "$$" "$*" >>"$logfile"; } 2>/dev/null || true; }
+fi
+
+if [[ -z $fallback ]]; then
+	for candidate in pinentry-gnome3 pinentry-qt pinentry-gtk-2 pinentry-gtk pinentry-curses pinentry-tty; do
+		if fallback=$(command -v "$candidate"); then break; fi
+	done
+fi
+if [[ -z $fallback ]]; then
+	echo "pinentry-immurok: no fallback pinentry found; set 'fallback' in $config" >&2
+	exit 1
+fi
+
+# The approval dialog shows the command; keep it short by calling imk by name.
+if [[ $imk == */* ]]; then PATH=${imk%/*}:$PATH; fi
+
+coproc PE { exec "$fallback" "$@"; }
+
+# Pass one reply of the fallback (status/data lines up to OK or ERR) to gpg-agent.
+relay() {
+	local line
+	while IFS= read -r line <&"${PE[0]}"; do
+		printf '%s\n' "$line"
+		case $line in OK | "OK "* | "ERR "*) return 0 ;; esac
+	done
+	log "fallback pinentry exited"
+	exit 1
+}
+relay
+
+keygrip="" retry=""
+while IFS= read -r cmd; do
+	case $cmd in
+	"SETKEYINFO --clear") keygrip="" ;;
+	"SETKEYINFO "*) keygrip=${cmd##*/} ;;
+	SETREPEAT* | "SETERROR "*) retry=1 ;;
+	GETPIN)
+		secret=""
+		if [[ -n $keygrip ]]; then secret=${secrets[$keygrip]:-}; fi
+		if [[ -n $secret && -z $retry ]]; then
+			# A plain `imk get` fails on firmware 1.9 unless a touch happened in the
+			# last ~10 s; the agent approval is that touch.
+			if pin=$(imk run --agent -- imk get "$secret" 2>/dev/null); then
+				pin=${pin//%/%25}
+				pin=${pin//$'\r'/%0D}
+				pin=${pin//$'\n'/%0A}
+				printf 'D %s\nOK\n' "$pin"
+				pin=""
+				log "GETPIN $keygrip: answered by the immurok"
+				continue
+			else
+				log "GETPIN $keygrip: imk exited $?, asking the fallback"
+			fi
+		else
+			log "GETPIN ${keygrip:-(no keygrip)}: ${retry:+retry or new passphrase, }asking the fallback"
+		fi
+		;;
+	esac
+	printf '%s\n' "$cmd" >&"${PE[1]}"
+	relay
+	if [[ $cmd == BYE ]]; then exit 0; fi
+done

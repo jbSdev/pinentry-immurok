@@ -1,0 +1,22 @@
+# pinentry-immurok configuration
+# Location: $PINENTRY_IMMUROK_CONFIG, or ~/.config/pinentry-immurok/config
+#
+# One directive per line; '#' starts a comment. Paths can't contain spaces.
+
+# Keys the immurok unlocks:
+#   key <KEYGRIP> <imk-reference>
+# Find keygrips with `gpg -K --with-keygrip`. The reference names the API
+# secret on the device that holds the key's passphrase.
+key 0123456789ABCDEF0123456789ABCDEF01234567 imk://api/gpg   # primary key [SC]
+key FEDCBA9876543210FEDCBA9876543210FEDCBA98 imk://api/gpg   # encryption subkey [E]
+
+# Pinentry used whenever the immurok can't answer. Default: the first of
+# pinentry-gnome3, pinentry-qt, pinentry-gtk-2, pinentry-gtk, pinentry-curses
+# and pinentry-tty found in PATH.
+#fallback /usr/bin/pinentry-gnome3
+
+# The imk binary. Default: imk from PATH.
+#imk /usr/bin/imk
+
+# Log decisions (never the passphrase) to ~/.local/state/pinentry-immurok/log.
+#debug yes

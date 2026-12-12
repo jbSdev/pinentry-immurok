@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Stand-in for imk. IMK_STUB picks the outcome of `imk run --agent`:
+#   ok        approved: runs the wrapped command
+#   rejected  dialog cancelled or timed out (exit 77)
+#   offline   device not connected (exit 1)
+# Every call is appended to $STUB_LOG.
+set -euo pipefail
+echo "$*" >>"${STUB_LOG:?}"
+case $1 in
+run)
+	case ${IMK_STUB:-ok} in
+	rejected) exit 77 ;;
+	offline)
+		echo "imk: agent approval failed: NOT_CONNECTED" >&2
+		exit 1
+		;;
+	esac
+	shift 3 # run --agent --
+	exec "$@"
+	;;
+get) printf 'pa%%ss' ;;
+esac

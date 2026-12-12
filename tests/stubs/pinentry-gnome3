@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Stand-in for a real pinentry: just enough Assuan for the tests.
+# STUB_PINENTRY_DIE=1 makes it exit before the greeting.
+set -euo pipefail
+if [[ ${STUB_PINENTRY_DIE:-} == 1 ]]; then exit 1; fi
+echo "OK Pleased to meet you"
+while IFS= read -r line; do
+	case $line in
+	GETPIN)
+		echo "D typed-in-fallback"
+		echo OK
+		;;
+	"GETINFO flavor")
+		echo "D stub"
+		echo OK
+		;;
+	BYE)
+		echo "OK closing connection"
+		exit 0
+		;;
+	*) echo OK ;;
+	esac
+done
